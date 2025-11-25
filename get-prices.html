@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>EVE Item Price Checker — Any Items, All Major Hubs</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; max-width: 1100px; margin: auto; background:#f8f9fa; }
+    h1 { color:#1e3799; text-align:center; }
+    textarea { width:100%; height:150px; padding:12px; font-size:16px; margin:15px 0; border:2px solid #ddd; border-radius:8px; }
+    button { padding:12px 24px; font-size:16px; background:#1e3799; color:white; border:none; border-radius:6px; cursor:pointer; margin:5px; }
+    button:hover { background:#0c2461; }
+    #status { padding:12px; border-radius:6px; font-weight:bold; margin:15px 0; }
+    table { width:100%; border-collapse:collapse; margin-top:20px; background:white; box-shadow:0 4px 12px rgba(0,0,0,0.1); }
+    th, td { padding:12px; text-align:right; border:1px solid #ddd; }
+    th { background:#1e3799; color:white; }
+    th:first-child, td:first-child { text-align:left; font-weight:bold; }
+    .best { background:#d4edda !important; font-weight:bold; }
+    .loading { background:#d1ecf1; color:#0c5460; }
+    .success { background:#d4edda; color:#155724; }
+    .error { background:#f8d7da; color:#721c24; }
+    .hub { font-size:0.9em; color:#555; }
+  </style>
+</head>
+<body>
+  <h1>EVE Item Price Checker</h1>
+  <p>Paste any item names (one per line or comma-separated). Get live average prices in all major hubs.</p>
+
+  <textarea id="input" placeholder="Veldspar
+Tritanium
+Megathron
+Rattlesnake
+Morphite
+Gnosis"></textarea><br>
+
+  <button id="lookup">Lookup Items & Prices</button>
+  <button id="clear">Clear Cache</button>
+
+  <div id="status">Ready — paste items and click "Lookup"</div>
+  <div id="output"></div>
+
+  <script>
+    const CACHE_ITEMS_KEY = 'eveCustomItems_v1';
+    const CACHE_PRICES_KEY = 'eveCustomPrices_v1';
+    const PRICE_TTL = 10 * 60 * 1000; // 10 min
+
+    const HUBS = {
+      10000002: "Jita 4-4",
+      10000043: "Amarr",
+      10000032: "Dodixie",
+      10000030: "Rens",
+      10000042: "Hek"
+    };
+
+    let items = [];        // [{name, id}]
+    let prices = {};       // {id: {region: price, best: price, hub: name}}
+
+    // Load from cache
+    function loadCache() {
+      const savedItems = localStorage.getItem(CACHE_ITEMS_KEY);
+      const savedPrices = localStorage.getItem(CACHE_PRICES_KEY);
+
+      if (savedItems) {
+        items = JSON.parse(savedItems);
+        document.getElementById('input').value = items.map(i => i.name).join('\n');
+      }
+
+      if (savedPrices) {
+        const data = JSON.parse(savedPrices);
+        if (Date.now() - data.timestamp < PRICE_TTL) {
+          prices = data.prices;
+          renderTable();
+          setStatus(`Loaded ${items.length} items + cached prices`, 'success');
+          return true;
+        }
+      }
+      return false;
+    }
+
+    function saveItems() {
+      localStorage.setItem(CACHE_ITEMS_KEY, JSON.stringify(items));
+    }
+
+    function savePrices() {
+      localStorage.setItem(CACHE_PRICES_KEY, JSON.stringify({
+        timestamp: Date.now(),
+        prices
+      }));
+    }
+
+    function setStatus(msg, type = '') {
+      const el = document.getElementById('status');
+      el.textContent = msg;
+      el.className = type;
+    }
+
+    // Resolve names → type_ids
+    async function resolveNames(names) {
+      const res = await fetch('https://esi.evetech.net/latest/universe/ids/?datasource=tranquility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(names.map(n => n.trim()))
+      });
+      if (!res.ok) throw new Error(`ESI ${res.status}`);
+      const data = await res.json();
+      return (data.inventory_types || [])
+        .map(item => ({ name: item.name, id: item.id }));
+    }
+
+    // Fetch price for one item in one region
+    async function fetchPrice(regionId, typeId) {
+      const url = `https://esi.evetech.net/latest/markets/${regionId}/orders/?datasource=tranquility&order_type=sell&type_id=${typeId}`;
+      const res = await fetch(url);
+      if (!res.ok) return 0;
+      const orders = await res.json();
+      const sell = orders.filter(o => !o.is_buy_order && o.volume_remain > 0);
+      if (sell.length === 0) return 0;
+      const top5 = sell.sort((a,b) => a.price - b.price).slice(0,5);
+      return Math.round(top5.reduce((s,o) => s + o.price, 0) / top5.length * 100) / 100;
+    }
+
+    // Main function
+    async function lookupItems() {
+      const raw = document.getElementById('input').value.trim();
+      if (!raw) return setStatus('Enter at least one item name', 'error');
+
+      const names = raw.split(/\n|,/).map(s => s.trim()).filter(Boolean);
+      if (names.length === 0) return;
+
+      setStatus(`Resolving ${names.length} item names...`, 'loading');
+
+      try {
+        // Step 1: Resolve names → IDs
+        items = await resolveNames(names);
+        if (items.length === 0) throw new Error('No valid items found');
+
+        saveItems();
+        setStatus(`Found ${items.length} items. Fetching prices from 5 hubs...`, 'loading');
+
+        // Step 2: Fetch prices
+        prices = {};
+        items.forEach(item => {
+          prices[item.id] = { best: 0, hub: '—' };
+          Object.keys(HUBS).forEach(r => prices[item.id][r] = 0);
+        });
+
+        // Parallel fetch per hub
+        await Promise.all(Object.keys(HUBS).map(async regionId => {
+          await Promise.all(items.map(async item => {
+            const price = await fetchPrice(regionId, item.id);
+            if (price > 0) {
+              prices[item.id][regionId] = price;
+              if (price > prices[item.id].best) {
+                prices[item.id].best = price;
+                prices[item.id].hub = HUBS[regionId];
+              }
+            }
+          }));
+        }));
+
+        savePrices();
+        renderTable();
+        setStatus(`Done! ${items.length} items loaded with live prices`, 'success');
+
+      } catch (err) {
+        setStatus(`Error: ${err.message}`, 'error');
+        console.error(err);
+      }
+    }
+
+    function renderTable() {
+      if (items.length === 0) return;
+
+      const header = `<tr>
+        <th>Item</th><th>type_id</th>
+        <th>Jita</th><th>Amarr</th><th>Dodixie</th><th>Rens</th><th>Hek</th>
+        <th style="background:#d4edda">Best Price</th>
+      </tr>`;
+
+      const rows = items.map(item => {
+        const p = prices[item.id] || { best: 0, hub: '—' };
+        const bestClass = p.best > 0 ? ' class="best"' : '';
+        return `<tr${bestClass}>
+          <td><strong>${item.name}</strong></td>
+          <td>${item.id}</td>
+          <td>${p[10000002]?.toLocaleString() || '—'}</td>
+          <td>${p[10000043]?.toLocaleString() || '—'}</td>
+          <td>${p[10000032]?.toLocaleString() || '—'}</td>
+          <td>${p[10000030]?.toLocaleString() || '—'}</td>
+          <td>${p[10000042]?.toLocaleString() || '—'}</td>
+          <td><strong>${p.best.toLocaleString()}</strong><br><span class="hub">${p.hub}</span></td>
+        </tr>`;
+      }).join('');
+
+      document.getElementById('output').innerHTML = `
+        <h2>${items.length} Items — Live Prices</h2>
+        <table><thead>${header}</thead><tbody>${rows}</tbody></table>
+        <p><small>Average of top 5 sell orders • Prices cached 10 min • o7</small></p>
+      `;
+    }
+
+    function clearCache() {
+      localStorage.removeItem(CACHE_ITEMS_KEY);
+      localStorage.removeItem(CACHE_PRICES_KEY);
+      items = []; prices = {};
+      document.getElementById('input').value = '';
+      document.getElementById('output').innerHTML = '';
+      setStatus('Cache cleared', 'success');
+    }
+
+    // Events
+    document.getElementById('lookup').onclick = lookupItems;
+    document.getElementById('clear').onclick = clearCache;
+
+    // Auto-load last list
+    loadCache();
+  </script>
+</body>
+</html>

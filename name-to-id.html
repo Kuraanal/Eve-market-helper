@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>EVE Name → type_id (Correct /universe/ids/)</title>
+  <style>
+    body { font-family: Arial; padding: 20px; max-width: 700px; margin: auto; }
+    input, button { padding: 10px; font-size: 16px; }
+    #result { margin-top: 20px; line-height: 1.6; }
+    code { background: #f0f0f0; padding: 2px 6px; border-radius: 4px; }
+  </style>
+</head>
+<body>
+  <h1>EVE Item Name → type_id</h1>
+  <p>Enter one or more names (comma-separated):</p>
+  <input type="text" id="input" placeholder="Veldspar, Tritanium, Megathron" style="width:100%" />
+  <button id="go">Lookup</button>
+  <div id="result"></div>
+
+  <script>
+    // Permanent cache: "veldspar" → 1230
+    const CACHE_KEY = 'eveTypeIdCache';
+    let cache = JSON.parse(localStorage.getItem(CACHE_KEY) || '{}');
+
+    async function namesToTypeIds(rawNames) {
+      const names = rawNames
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      if (names.length === 0) return [];
+
+      // Return cached results instantly
+      const results = [];
+      const toLookup = [];
+
+      for (const name of names) {
+        const key = name.toLowerCase();
+        if (cache[key] !== undefined) {
+          results.push({ name, id: cache[key] });
+        } else {
+          toLookup.push(name);
+        }
+      }
+
+      // Nothing new? All cached
+      if (toLookup.length === 0) return results;
+
+      // POST bulk lookup
+      const res = await fetch('https://esi.evetech.net/latest/universe/ids/?datasource=tranquility', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(toLookup)
+      });
+
+      if (!res.ok) {
+        throw new Error(`ESI error ${res.status}`);
+      }
+
+      const data = await res.json();
+
+      // Extract ONLY inventory_types
+      const inventoryTypes = data.inventory_types || [];
+
+      // Match back to original input order
+      for (const name of toLookup) {
+        const lower = name.toLowerCase();
+        const match = inventoryTypes.find(t => t.name.toLowerCase() === lower);
+        if (match) {
+          cache[lower] = match.id;  // Save to cache
+          results.push({ name: match.name, id: match.id });
+        } else {
+          results.push({ name, id: null, error: 'Not found or not an item' });
+        }
+      }
+
+      // Persist cache
+      localStorage.setItem(CACHE_KEY, JSON.stringify(cache));
+
+      return results;
+    }
+
+    // UI
+    document.getElementById('go').onclick = async () => {
+      const input = document.getElementById('input').value.trim();
+      if (!input) return;
+
+      document.getElementById('result').innerHTML = 'Looking up...';
+
+      try {
+        const results = await namesToTypeIds(input);
+
+        const html = results.map(r => {
+          if (r.id) {
+            return `<strong>${r.name}</strong> → type_id: <code>${r.id}</code>`;
+          } else {
+            return `<strong>${r.name}</strong> → <span style="color:red">${r.error}</span>`;
+          }
+        }).join('<br>');
+
+        document.getElementById('result').innerHTML = html;
+
+      } catch (err) {
+        document.getElementById('result').innerHTML = `<span style="color:red">Error: ${err.message}</span>`;
+      }
+    };
+
+    // Enter key support
+    document.getElementById('input').addEventListener('keypress', e => {
+      if (e.key === 'Enter') document.getElementById('go').click();
+    });
+  </script>
+</body>
+</html>

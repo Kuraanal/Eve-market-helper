@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>EVE: All Ores + Refined Mineral Prices (Major Hubs)</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 20px; max-width: 1300px; margin: auto; background:#fafafa; }
+    h1, h2 { color:#2c3e50; }
+    button { padding: 12px 24px; font-size: 16px; margin: 8px 4px; cursor:pointer; }
+    #status { padding: 12px; border-radius: 6px; font-weight: bold; margin: 15px 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 20px; background:white; box-shadow:0 2px 8px rgba(0,0,0,0.1); }
+    th, td { border: 1px solid #ddd; padding: 10px; text-align: right; }
+    th { background:#2c3e50; color:white; position:sticky; top:0; }
+    th:first-child, td:first-child { text-align:left; font-weight:bold; }
+    .best { background:#d5f5e3 !important; font-weight:bold; }
+    .loading { background:#e8f4f8; color:#0066cc; }
+    .success { background:#e8f8e8; color:green; }
+    .error { background:#ffe8e8; color:red; }
+    .hub { font-size:0.85em; color:#555; }
+    .mineral { background:#f9f9f9; }
+  </style>
+</head>
+<body>
+  <h1>EVE Online — All Ores + Refined Mineral Prices</h1>
+  <p>Complete mining tool: raw ore + reprocessed mineral prices in all major hubs.</p>
+
+  <button id="buildIds">1. Build Ore IDs Cache</button>
+  <button id="resolveNames" disabled>2. Resolve Names</button>
+  <button id="refreshPrices">3. Refresh All Prices (Ores + Minerals)</button>
+  <button id="show">Show Table</button>
+  <button id="clear">Clear All Cache</button>
+
+  <div id="status">Ready</div>
+  <div id="output"></div>
+
+  <script>
+    const CACHE_IDS_KEY   = 'eveOreTypeIds_v6';
+    const CACHE_FULL_KEY  = 'eveOreFullCache_v6';
+    const CACHE_PRICE_KEY = 'evePrices_v6';
+    const PRICE_TTL = 10 * 60 * 1000; // 10 minutes
+
+    const ASTEROID_CATEGORY = 25;
+
+    const HUBS = {
+      10000002: "Jita 4-4",
+      10000043: "Amarr",
+      10000032: "Dodixie",
+      10000030: "Rens",
+      10000042: "Hek"
+    };
+
+    // Mineral type_ids (hardcoded — these never change)
+    const MINERALS = {
+      34: "Tritanium",
+      35: "Pyerite",
+      36: "Mexallon",
+      37: "Isogen",
+      38: "Nocxium",
+      39: "Zydrine",
+      40: "Megacyte",
+      11399: "Morphite"
+    };
+
+    let oreTypeIds = [];
+    let oreFullList = [];
+    let priceCache = {}; // {type_id: {10000002: price, best: price, hub: name, ...}}
+
+    function loadCaches() {
+      const full = localStorage.getItem(CACHE_FULL_KEY);
+      if (full) {
+        oreFullList = JSON.parse(full).ores;
+        oreTypeIds = oreFullList.map(o => o.id);
+        setStatus(`Loaded ${oreFullList.length} ores with names`, 'success');
+        document.getElementById('resolveNames').disabled = true;
+      } else {
+        const ids = localStorage.getItem(CACHE_IDS_KEY);
+        if (ids) {
+          oreTypeIds = JSON.parse(ids).ids;
+          setStatus(`Loaded ${oreTypeIds.length} ore IDs (no names yet)`, 'success');
+          document.getElementById('resolveNames').disabled = false;
+        }
+      }
+
+      const prices = localStorage.getItem(CACHE_PRICE_KEY);
+      if (prices) {
+        const data = JSON.parse(prices);
+        if (Date.now() - data.timestamp < PRICE_TTL) {
+          priceCache = data.prices;
+          setStatus(`Prices cached (${Math.round((PRICE_TTL - (Date.now()-data.timestamp))/60000)} min left)`, 'success');
+        }
+      }
+    }
+
+    function setStatus(text, cls='') {
+      const el = document.getElementById('status');
+      el.textContent = text;
+      el.className = cls;
+    }
+
+    function saveIds()   { localStorage.setItem(CACHE_IDS_KEY, JSON.stringify({version:'v6',timestamp:Date.now(),ids:oreTypeIds})); }
+    function saveFull()  { localStorage.setItem(CACHE_FULL_KEY, JSON.stringify({version:'v6',timestamp:Date.now(),ores:oreFullList})); }
+    function savePrices(){ localStorage.setItem(CACHE_PRICE_KEY, JSON.stringify({timestamp:Date.now(),prices:priceCache})); }
+
+    // Step 1: Build ore IDs
+    async function buildOreIds() {
+      setStatus('Fetching ore groups...', 'loading');
+      try {
+        const cat = await fetch(`https://esi.evetech.net/latest/universe/categories/${ASTEROID_CATEGORY}/?datasource=tranquility`);
+        if (!cat.ok) throw new Error('Category 25 missing');
+        const {groups} = await cat.json();
+
+        const ids = new Set();
+        for (let i=0; i<groups.length; i++) {
+          const g = await fetch(`https://esi.evetech.net/latest/universe/groups/${groups[i]}/?datasource=tranquility`);
+          if (g.ok) {
+            const grp = await g.json();
+            if (Array.isArray(grp.types)) grp.types.forEach(id => ids.add(id));
+          }
+          setStatus(`Group ${i+1}/${groups.length} → ${ids.size} IDs`);
+          await new Promise(r => setTimeout(r, 80));
+        }
+        oreTypeIds = Array.from(ids).sort((a,b) => a-b);
+        saveIds();
+        setStatus(`Step 1 done — ${oreTypeIds.length} ore IDs cached`, 'success');
+        document.getElementById('resolveNames').disabled = false;
+      } catch(e) { setStatus('Error: '+e.message, 'error'); }
+    }
+
+    // Step 2: Resolve names
+    async function resolveAllNames() {
+      if (oreTypeIds.length === 0) return alert('Build IDs first!');
+      setStatus('Resolving names (batched POST)...', 'loading');
+
+      try {
+        const batches = [];
+        for (let i = 0; i < oreTypeIds.length; i += 1000) batches.push(oreTypeIds.slice(i, i + 1000));
+
+        let all = [];
+        for (let b = 0; b < batches.length; b++) {
+          const res = await fetch('https://esi.evetech.net/latest/universe/names/?datasource=tranquility', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(batches[b])
+          });
+          if (!res.ok) {
+            const txt = await res.text();
+            throw new Error(`Batch ${b+1}: ${res.status} — ${txt}`);
+          }
+          all.push(...await res.json());
+          setStatus(`Batch ${b+1}/${batches.length} → ${all.length} names`);
+          await new Promise(r => setTimeout(r, 100));
+        }
+
+        oreFullList = all
+          .filter(x => x.category === 'inventory_type')
+          .map(x => ({id: x.id, name: x.name}))
+          .filter((v,i,a) => a.findIndex(t => t.id === v.id) === i)
+          .sort((a,b) => a.name.localeCompare(b.name));
+
+        saveFull();
+        setStatus(`All done — ${oreFullList.length} ores with names!`, 'success');
+        document.getElementById('resolveNames').disabled = true;
+        showTable();
+      } catch(e) { setStatus('Names failed: '+e.message, 'error'); console.error(e); }
+    }
+
+    // Step 3: Fetch prices for ores + minerals
+    async function refreshPrices() {
+      if (oreFullList.length === 0) return alert('Resolve names first!');
+
+      const cachedTime = JSON.parse(localStorage.getItem(CACHE_PRICE_KEY) || '{}').timestamp || 0;
+      if (Object.keys(priceCache).length && Date.now() - cachedTime < PRICE_TTL) {
+        showTable();
+        return setStatus('Using cached prices', 'success');
+      }
+
+      setStatus('Fetching prices for ores + minerals (5 hubs)...', 'loading');
+
+      try {
+        const allIds = [...oreTypeIds, ...Object.keys(MINERALS).map(Number)];
+
+        const hubPromises = Object.entries(HUBS).map(async ([regionId, hubName]) => {
+          const itemPromises = allIds.map(async id => {
+            const url = `https://esi.evetech.net/latest/markets/${regionId}/orders/?datasource=tranquility&order_type=sell&type_id=${id}`;
+            const res = await fetch(url);
+            if (!res.ok) return null;
+            const orders = await res.json();
+            const sell = orders.filter(o => !o.is_buy_order && o.volume_remain > 0);
+            if (sell.length === 0) return null;
+            const top5 = sell.sort((a,b) => a.price - b.price).slice(0, 5);
+            const avg = top5.reduce((s,o) => s + o.price, 0) / top5.length;
+            return { id, price: Math.round(avg * 100) / 100 };
+          });
+
+          const results = await Promise.all(itemPromises);
+          const valid = results.filter(Boolean);
+          return { regionId, hubName, prices: Object.fromEntries(valid.map(p => [p.id, p.price])) };
+        });
+
+        const results = await Promise.all(hubPromises);
+
+        // Reset cache
+        allIds.forEach(id => {
+          priceCache[id] = { best: 0, hub: '—' };
+          Object.keys(HUBS).forEach(r => priceCache[id][r] = 0);
+        });
+
+        results.forEach(r => {
+          Object.entries(r.prices).forEach(([id, price]) => {
+            priceCache[id][r.regionId] = price;
+            if (price > priceCache[id].best) {
+              priceCache[id].best = price;
+              priceCache[id].hub = r.hubName;
+            }
+          });
+        });
+
+        savePrices();
+        setStatus(`All prices updated! (${oreFullList.length} ores + 8 minerals)`, 'success');
+        showTable();
+      } catch(e) { setStatus('Price error: '+e.message, 'error'); console.error(e); }
+    }
+
+    // Display
+    function showTable() {
+      if (oreFullList.length === 0) return;
+
+      const header = `<tr>
+        <th>Item</th><th>ID</th><th>Jita</th><th>Amarr</th><th>Dodixie</th><th>Rens</th><th>Hek</th>
+        <th style="background:#d5f5e3">Best Sell</th>
+      </tr>`;
+
+      const oreRows = oreFullList.map(ore => {
+        const p = priceCache[ore.id] || { best: 0, hub: '—' };
+        const bestClass = p.best > 0 ? ' class="best"' : '';
+        return `<tr${bestClass}>
+          <td>${ore.name}</td><td>${ore.id}</td>
+          <td>${p[10000002]?.toLocaleString() || '—'}</td>
+          <td>${p[10000043]?.toLocaleString() || '—'}</td>
+          <td>${p[10000032]?.toLocaleString() || '—'}</td>
+          <td>${p[10000030]?.toLocaleString() || '—'}</td>
+          <td>${p[10000042]?.toLocaleString() || '—'}</td>
+          <td><strong>${p.best.toLocaleString()}</strong><br><span class="hub">${p.hub}</span></td>
+        </tr>`;
+      }).join('');
+
+      const mineralRows = Object.entries(MINERALS).map(([id, name]) => {
+        const p = priceCache[id] || { best: 0, hub: '—' };
+        const bestClass = p.best > 0 ? ' class="best mineral"' : ' class="mineral"';
+        return `<tr${bestClass}>
+          <td><strong>${name} (Mineral)</strong></td><td>${id}</td>
+          <td>${p[10000002]?.toLocaleString() || '—'}</td>
+          <td>${p[10000043]?.toLocaleString() || '—'}</td>
+          <td>${p[10000032]?.toLocaleString() || '—'}</td>
+          <td>${p[10000030]?.toLocaleString() || '—'}</td>
+          <td>${p[10000042]?.toLocaleString() || '—'}</td>
+          <td><strong>${p.best.toLocaleString()}</strong><br><span class="hub">${p.hub}</span></td>
+        </tr>`;
+      }).join('');
+
+      document.getElementById('output').innerHTML = `
+        <h2>All Ores & Refined Mineral Prices</h2>
+        <table><thead>${header}</thead><tbody>${mineralRows}${oreRows}</tbody></table>
+        <p><small>Avg of top 5 sell orders • 10-min cache • Minerals highlighted • o7</small></p>
+      `;
+    }
+
+    function clearAll() {
+      localStorage.removeItem(CACHE_IDS_KEY);
+      localStorage.removeItem(CACHE_FULL_KEY);
+      localStorage.removeItem(CACHE_PRICE_KEY);
+      oreTypeIds = []; oreFullList = []; priceCache = {};
+      setStatus('All cache cleared', 'success');
+      document.getElementById('output').innerHTML = '';
+      document.getElementById('resolveNames').disabled = true;
+    }
+
+    // Events
+    document.getElementById('buildIds').onclick = buildOreIds;
+    document.getElementById('resolveNames').onclick = resolveAllNames;
+    document.getElementById('refreshPrices').onclick = refreshPrices;
+    document.getElementById('show').onclick = showTable;
+    document.getElementById('clear').onclick = clearAll;
+
+    loadCaches();
+    if (oreFullList.length) showTable();
+  </script>
+</body>
+</html>

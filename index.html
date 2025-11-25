@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>EVE Nexus • Market Helper</title>
+  <link rel="stylesheet" href="assets/css/reset.css" />
+  <link rel="stylesheet" href="assets/css/main.css" />
+  <link rel="stylesheet" href="assets/css/themes.css" />
+  <link rel="icon" href="assets/images/logo.png" type="image/png">
+  <script defer src="assets/js/core/config.js"></script>
+  <script defer src="assets/js/core/cache.js"></script>
+  <script defer src="assets/js/core/esi.js"></script>
+  <script defer src="assets/js/core/utils.js"></script>
+  <script defer src="assets/js/market.js"></script>
+</head>
+<body>
+
+  <header class="header">
+    <div class="container">
+      <h1>EVE Nexus</h1>
+      <nav>
+        <a href="index.html" class="active">Market Helper</a>
+        <a href="manufacture.html">Manufacture</a>
+      </nav>
+      <button id="themeToggle" class="theme-toggle" aria-label="Toggle dark mode">Dark Mode</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>Market Value Checker</h2>
+      <p>Paste any list — salvage, PI, contracts, loot, cargo scan — instant value & best sell location.</p>
+
+      <div class="input-group">
+        <label for="itemList">Paste items (one per line):</label>
+        <textarea id="itemList" rows="14" placeholder="Alloyed Tritanium Bar    26
+Armor Plates    23
+Broken Drone Transceiver    77
+Burned Logic Circuit    118
+Charred Micro Circuit    128
+1000 x Tritanium
+Megathron    1"></textarea>
+      </div>
+
+      <div class="options-grid">
+        <div class="input-group">
+            <label for="priceType">Price type:</label>
+            <select id="priceType">
+            <option value="sell">Sell orders (fast sell)</option>
+            <option value="buy">Buy orders (max profit)</option>
+            </select>
+        </div>
+
+        <div class="input-group">
+            <label for="regionList">Major hubs:</label>
+            <select id="regionList" multiple size="5">
+            <option value="10000002" selected>Jita 4-4</option>
+            <option value="10000043" selected>Amarr</option>
+            <option value="10000032" selected>Dodixie</option>
+            <option value="10000030" selected>Rens</option>
+            <option value="10000042" selected>Hek</option>
+            </select>
+            <small>Hold Ctrl/Cmd to select multiple</small>
+        </div>
+
+        <div class="input-group">
+            <label for="customRegion">Custom Region ID (optional):</label>
+            <input type="text" id="customRegion" placeholder="e.g. 10000002 (Jita)" />
+            <small>Overrides hub selection above</small>
+        </div>
+    </div>
+
+      <button id="calculateBtn" class="btn-primary">Calculate Value & Best Sell</button>
+
+      <div id="status" class="status">Ready — paste your list and click Calculate</div>
+    </section>
+
+    <section id="results" class="results hidden">
+      <div class="card">
+        <h2>Results</h2>
+        <div id="summary"></div>
+        <table id="priceTable">
+          <thead id="tableHeader"></thead>
+          <tbody id="tableBody"></tbody>
+        </table>
+        <div id="bestSell" class="highlight-box"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>EVE Nexus • 100% Offline-Capable • ESI Powered • No Tracking • o7</p>
+    </div>
+  </footer>
+
+<script>
+    // Theme toggle
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      document.body.classList.toggle('dark-mode');
+      const isDark = document.body.classList.contains('dark-mode');
+      localStorage.setItem('eve-nexus-theme', isDark ? 'dark' : 'light');
+      document.getElementById('themeToggle').textContent = isDark ? 'Light Mode' : 'Dark Mode';
+    });
+
+    // Load saved theme
+    if (localStorage.getItem('eve-nexus-theme') === 'dark' || 
+        (!localStorage.getItem('eve-nexus-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.body.classList.add('dark-mode');
+      document.getElementById('themeToggle').textContent = 'Light Mode';
+    }
+  </script>
+</body>
+</html>

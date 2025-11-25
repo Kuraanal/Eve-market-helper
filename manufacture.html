@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>EVE Nexus • Manufacture Calculator</title>
+  <link rel="stylesheet" href="assets/css/reset.css" />
+  <link rel="stylesheet" href="assets/css/main.css" />
+  <link rel="icon" href="assets/images/logo.png" type="image/png">
+</head>
+<body>
+
+  <header class="header">
+    <div class="container">
+      <h1>EVE Nexus</h1>
+      <nav>
+        <a href="index.html">Market Helper</a>
+        <a href="manufacture.html" class="active">Manufacture</a>
+      </nav>
+      <button id="themeToggle" class="theme-toggle">Dark Mode</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card">
+      <h2>Manufacture Profit Calculator</h2>
+      <p><strong>Real numbers only.</strong> Paste the Industry window after setting runs, ME/TE, and facility.</p>
+
+      <textarea id="industryPaste" rows="18" placeholder="Megathron    1 run(s)
+
+Job time: 13h 53m 20s
+Industry slot cost: 1,250,000 ISK
+
+Materials
+Item                    Required        Available       Est. Unit price
+Tritanium               7,543,210       0               5.20
+Pyerite                 1,885,802       0               9.80
+..."></textarea>
+
+      <div class="options-grid" style="margin-top:1.5rem;">
+        <div class="input-group">
+          <label>Job Installation Cost</label>
+          <input type="text" id="jobCost" placeholder="e.g. 1250000" value="">
+          <small>From the job installer window</small>
+        </div>
+        <div class="input-group">
+          <label>Sell Price per Unit (optional)</label>
+          <input type="text" id="sellPrice" placeholder="Leave blank = live Jita sell price">
+        </div>
+        <div class="input-group">
+          <label>Add Custom Buy Region</label>
+          <input type="text" id="customRegion" placeholder="e.g. 10000060 (Delve)">
+        </div>
+      </div>
+
+      <button id="calculateBtn" class="btn-primary">Calculate Profit</button>
+      <div id="status" class="status">Ready — paste your job and go</div>
+    </section>
+
+    <section id="results" class="results hidden">
+      <div class="card">
+        <h2 id="itemTitle">Item Name</h2>
+        <div id="summary"></div>
+        <table id="materialTable">
+          <thead>
+            <tr>
+              <th>Material</th>
+              <th>Required</th>
+              <th>Unit Price</th>
+              <th>Total Cost</th>
+              <th>Best Region</th>
+            </tr>
+          </thead>
+          <tbody id="materialBody"></tbody>
+          <tfoot>
+            <tr style="font-weight:bold;font-size:1.1em;">
+              <td colspan="3">TOTAL MATERIAL COST</td>
+              <td id="totalCost">0 ISK</td>
+              <td id="bestBuyRegion">-</td>
+            </tr>
+          </tfoot>
+        </table>
+
+        <div id="profitBox" class="highlight-box" style="margin:2rem 0;font-size:1.8em;"></div>
+        <div style="text-align:center;">
+          <button id="copyShoppingList" class="btn-primary">Copy Shopping List</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container">
+      <p>EVE Nexus • Real Industry • Zero Guesswork • o7</p>
+    </div>
+  </footer>
+
+  <!-- Core -->
+  <script src="assets/js/core/config.js"></script>
+  <script src="assets/js/core/cache.js"></script>
+  <script src="assets/js/core/utils.js"></script>
+  <script src="assets/js/core/esi.js"></script>
+  <script src="assets/js/manufacture.js"></script>
+
+  <script>
+    // Theme toggle
+    document.getElementById('themeToggle').addEventListener('click', () => {
+      document.body.classList.toggle('dark-mode');
+      const isDark = document.body.classList.contains('dark-mode');
+      localStorage.setItem('eve-nexus-theme', isDark ? 'dark' : 'light');
+      document.getElementById('themeToggle').textContent = isDark ? 'Light Mode' : 'Dark Mode';
+    });
+    if (localStorage.getItem('eve-nexus-theme') === 'dark' || 
+        (!localStorage.getItem('eve-nexus-theme') && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+      document.body.classList.add('dark-mode');
+      document.getElementById('themeToggle').textContent = 'Light Mode';
+    }
+  </script>
+</body>
+</html>
